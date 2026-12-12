@@ -2,6 +2,8 @@ import { Plugin, type Editor } from "obsidian";
 
 import {
   createLayoutFromItems,
+  mediaTokens,
+  isMediaOnlyMarkdown,
   parseMarkdownMediaToLayout,
   parseVisualMediaLayout,
 } from "./parser";
@@ -21,6 +23,7 @@ interface VisualLayoutBlock {
 
 const pendingEditors = new WeakMap<Editor, ReturnType<typeof setTimeout>[]>();
 let isAutoConverting = false;
+const protectedLines = new WeakMap<Editor, Set<number>>();
 
 export function registerAutoConvert(plugin: Plugin, shouldAutoConvert: () => boolean = () => true): void {
   plugin.registerEvent(
@@ -55,6 +58,19 @@ function autoConvertCurrentMediaLine(editor: Editor): void {
   if (editor.somethingSelected()) {
     return;
   }
+
+  const inside = new Set<number>();
+  let marker = "";
+  for (let line = 0; line < editor.lineCount(); line++) {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(editor.getLine(line));
+    if (marker) {
+      inside.add(line);
+      if (fence && fence[1].startsWith(marker) && !fence[2].trim()) marker = "";
+    } else if (fence) {
+      marker = fence[1];
+    }
+  }
+  protectedLines.set(editor, inside);
 
   if (splitTrailingTextAfterMedia(editor)) {
     return;
@@ -132,10 +148,8 @@ function splitTrailingTextAfterMedia(editor: Editor): boolean {
 function splitMediaPrefix(lineText: string): { media: string; rest: string } | null {
   const trimmedStart = lineText.match(/^\s*/)?.[0] ?? "";
   const content = lineText.slice(trimmedStart.length);
-  const wikiMatch = content.match(/^!\[\[[^\]]+\]\]/);
-  const markdownMatch = content.match(/^!\[[^\]]*]\([^)]+\)/);
-  const media = wikiMatch?.[0] ?? markdownMatch?.[0];
-
+  const token = mediaTokens(content)[0];
+  const media = token?.start === 0 ? content.slice(0, token.end) : "";
   if (!media) {
     return null;
   }
@@ -302,17 +316,6 @@ function findMediaOnlyLineBefore(editor: Editor, line: number): number | null {
     : null;
 }
 
-function isMediaOnlyMarkdown(markdown: string): boolean {
-  const parsed = parseMarkdownMediaToLayout(markdown);
-  if (!parsed) {
-    return false;
-  }
-
-  const withoutWikiEmbeds = markdown.replace(/!\[\[[^\]]+\]\]/g, "");
-  const withoutMarkdownEmbeds = withoutWikiEmbeds.replace(/!\[[^\]]*]\([^)]+\)/g, "");
-  return withoutMarkdownEmbeds.trim().length === 0;
-}
-
 function findVisualLayoutBlockAbove(editor: Editor, mediaLine: number): VisualLayoutBlock | null {
   let endLine = mediaLine - 1;
   while (endLine >= 0 && editor.getLine(endLine).trim() === "") {
@@ -368,6 +371,7 @@ function parseVisualLayoutBlock(
   startLine: number,
   endLine: number,
 ): VisualLayoutBlock | null {
+  if (isInsideCodeFence(editor, startLine)) return null;
   const source = editor.getRange(
     { line: startLine + 1, ch: 0 },
     { line: endLine, ch: 0 },
@@ -499,13 +503,5 @@ function createOverflowRow(sourceRow: VisualMediaRow): VisualMediaRow {
 }
 
 function isInsideCodeFence(editor: Editor, line: number): boolean {
-  let fenceCount = 0;
-
-  for (let currentLine = 0; currentLine <= line; currentLine += 1) {
-    if (editor.getLine(currentLine).trim().startsWith("```")) {
-      fenceCount += 1;
-    }
-  }
-
-  return fenceCount % 2 === 1;
+  return protectedLines.get(editor)?.has(line) ?? false;
 }

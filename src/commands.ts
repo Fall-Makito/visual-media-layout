@@ -1,6 +1,6 @@
 import { Notice, Plugin, type Editor } from "obsidian";
 
-import { createEmptyVisualMediaLayout, parseMarkdownMediaToLayout } from "./parser";
+import { createEmptyVisualMediaLayout, isMediaOnlyMarkdown, parseMarkdownMediaToLayout } from "./parser";
 import { restoreCurrentNoteLayoutsToNativeMedia, restoreVaultLayoutsToNativeMedia } from "./restore";
 import { serializeVisualMediaLayoutBlock } from "./serializer";
 
@@ -42,6 +42,10 @@ export function registerVisualMediaCommands(plugin: Plugin, actions: VisualMedia
         return;
       }
 
+      if (!isMediaOnlyMarkdown(selection)) {
+        new Notice("请只选中图片或视频链接，保留周围的正文。");
+        return;
+      }
       const layout = parseMarkdownMediaToLayout(selection);
       if (!layout) {
         new Notice("Visual Media Layout: no supported image or video embeds found in selection.");
@@ -59,6 +63,10 @@ export function registerVisualMediaCommands(plugin: Plugin, actions: VisualMedia
     editorCallback: (editor) => {
       const cursor = editor.getCursor();
       const lineText = editor.getLine(cursor.line);
+      if (!isMediaOnlyMarkdown(lineText)) {
+        new Notice("请将图片或视频链接单独放在一行。");
+        return;
+      }
       const layout = parseMarkdownMediaToLayout(lineText);
 
       if (!layout) {

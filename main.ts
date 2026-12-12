@@ -1,6 +1,7 @@
 import { Notice, Plugin } from "obsidian";
 
 import { registerAutoConvert } from "./src/autoConvert";
+import { registerAttachmentRenames } from "./src/attachmentRename";
 import { registerVisualMediaCommands } from "./src/commands";
 import { renderVisualMediaLayout } from "./src/renderer";
 
@@ -35,6 +36,7 @@ export default class VisualMediaLayoutPlugin extends Plugin {
       enableAutoConvert: () => this.setAutoConvertEnabled(true),
     });
     registerAutoConvert(this, () => this.settings.autoConvertEnabled);
+    registerAttachmentRenames(this);
     console.log("Visual Media Layout loaded");
   }
 

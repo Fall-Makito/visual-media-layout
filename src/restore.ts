@@ -41,73 +41,50 @@ async function restoreFileLayoutsToNativeMedia(app: App, file: TFile): Promise<n
 }
 
 export function restoreLayoutsInContent(content: string): RestoreResult {
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const blocks = scanLayoutBlocks(content);
+  let result = content;
+  let count = 0;
+  for (const block of blocks.reverse()) {
+    const layout = parseVisualMediaLayout(block.source);
+    if (!layout) continue;
+    const native = serializeNativeMedia(layout).replace(/\n/g, newline);
+    result = result.slice(0, block.start) + native + result.slice(block.end);
+    count++;
+  }
+  return { content: result, count };
+}
+
+export function scanLayoutBlocks(content: string) {
+  const blocks = [];
   const lines = content.split("\n");
-  const output: string[] = [];
-  let restoredCount = 0;
-
-  for (let line = 0; line < lines.length; line += 1) {
-    if (lines[line]?.trim() !== "```visual-media-layout") {
-      output.push(lines[line] ?? "");
+  let offset = 0;
+  let open: { marker: string; start: number; line: number; layout: boolean } | undefined;
+  for (let line = 0; line < lines.length; line++) {
+    const raw = lines[line];
+    const start = offset;
+    offset += raw.length + 1;
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw.replace(/\r$/, ""));
+    if (!fence) continue;
+    const [, marker, info] = fence;
+    if (!open) {
+      open = { marker, start, line, layout: info.trim() === "visual-media-layout" };
       continue;
     }
-
-    const endLine = findFenceEndLine(lines, line + 1);
-    if (endLine === null) {
-      output.push(lines[line] ?? "");
-      continue;
+    if (!marker.startsWith(open.marker) || info.trim()) continue;
+    if (open.layout) {
+      let last = line;
+      let next = line + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      if (lines[next]?.trim() === NATIVE_FALLBACK_START) {
+        const stop = lines.findIndex((value, i) => i > next && value.trim() === NATIVE_FALLBACK_END);
+        if (stop > next) last = stop;
+      }
+      const segment = lines.slice(line, last + 1).join("\n").replace(/\r$/, "");
+      blocks.push({ start: open.start, end: start + segment.length, line: open.line,
+        source: lines.slice(open.line + 1, line).join("\n").replace(/\r\n/g, "\n").trim() });
     }
-
-    const source = lines.slice(line + 1, endLine).join("\n").trim();
-    const layout = parseVisualMediaLayout(source);
-    if (!layout) {
-      output.push(...lines.slice(line, endLine + 1));
-      line = endLine;
-      continue;
-    }
-
-    const nativeMedia = serializeNativeMedia(layout);
-    if (nativeMedia) {
-      output.push(...nativeMedia.split("\n"));
-    }
-    restoredCount += 1;
-    line = skipNativeFallbackLines(lines, endLine);
+    open = undefined;
   }
-
-  return {
-    content: collapseExtraBlankLines(output.join("\n")),
-    count: restoredCount,
-  };
-}
-
-function findFenceEndLine(lines: string[], startLine: number): number | null {
-  for (let line = startLine; line < lines.length; line += 1) {
-    if (lines[line]?.trim() === "```") {
-      return line;
-    }
-  }
-
-  return null;
-}
-
-function skipNativeFallbackLines(lines: string[], codeBlockEndLine: number): number {
-  let line = codeBlockEndLine + 1;
-  while (line < lines.length && lines[line]?.trim() === "") {
-    line += 1;
-  }
-
-  if (lines[line]?.trim() !== NATIVE_FALLBACK_START) {
-    return codeBlockEndLine;
-  }
-
-  for (let fallbackLine = line + 1; fallbackLine < lines.length; fallbackLine += 1) {
-    if (lines[fallbackLine]?.trim() === NATIVE_FALLBACK_END) {
-      return fallbackLine;
-    }
-  }
-
-  return codeBlockEndLine;
-}
-
-function collapseExtraBlankLines(content: string): string {
-  return content.replace(/\n{3,}/g, "\n\n");
+  return blocks;
 }

@@ -1,11 +1,10 @@
 import { Notice, TFile, type App, type MarkdownPostProcessorContext } from "obsidian";
 
-import {
-  NATIVE_FALLBACK_END,
-  NATIVE_FALLBACK_START,
-  serializeVisualMediaLayoutBlockWithFallback,
-} from "./serializer";
+import { serializeVisualMediaLayout, serializeVisualMediaLayoutBlockWithFallback } from "./serializer";
+import { scanLayoutBlocks } from "./restore";
 import type { VisualMediaLayout } from "./types";
+
+const lastSavedSource = new WeakMap<HTMLElement, string>();
 
 export interface SaveVisualMediaLayoutOptions {
   app: App;
@@ -61,48 +60,35 @@ export async function saveVisualMediaLayoutEdits(
       return;
     }
 
-    const content = await options.app.vault.read(file);
-    const sectionEdits = options.edits.map((edit) => ({
+    const updates = options.edits.map(edit => ({
       edit,
-      section: edit.context.getSectionInfo(edit.containerEl),
+      line: edit.context.getSectionInfo(edit.containerEl)?.lineStart,
+      source: edit.source.replace(/\r\n/g, "\n").trim(),
+      next: edit.layout ? serializeVisualMediaLayout(edit.layout) : "",
+      replacement: edit.layout ? serializeVisualMediaLayoutBlockWithFallback(edit.layout) : "",
     }));
-
-    if (sectionEdits.every(({ section }) => section)) {
-      const lines = content.split("\n");
-      const sortedEdits = sectionEdits
-        .filter((entry): entry is typeof entry & { section: NonNullable<typeof entry.section> } => Boolean(entry.section))
-        .sort((a, b) => b.section.lineStart - a.section.lineStart);
-
-      for (const { edit, section } of sortedEdits) {
-        const replacement = edit.layout ? serializeVisualMediaLayoutBlockWithFallback(edit.layout).split("\n") : [];
-        const lineEnd = findNativeFallbackEndLine(lines, section.lineEnd) ?? section.lineEnd;
-        lines.splice(section.lineStart, lineEnd - section.lineStart + 1, ...replacement);
+    await options.app.vault.process(file, content => {
+      const blocks = scanLayoutBlocks(content);
+      const used = new Set<number>();
+      const ranges = updates.map(update => {
+        const source = lastSavedSource.get(update.edit.containerEl) ?? update.source;
+        const matches = blocks.filter(block => block.source === source);
+        const block = matches.find(match => match.line === update.line)
+          ?? (matches.length === 1 ? matches[0] : undefined);
+        if (!block || used.has(block.start)) throw new Error("Layout changed or ambiguous");
+        used.add(block.start);
+        return { ...block, replacement: update.replacement };
+      });
+      const newline = content.includes("\r\n") ? "\r\n" : "\n";
+      for (const range of ranges.sort((a, b) => b.start - a.start)) {
+        content = content.slice(0, range.start) + range.replacement.replace(/\n/g, newline) + content.slice(range.end);
       }
-
-      await options.app.vault.modify(file, removeExtraBlankLines(lines.join("\n")));
-      return;
-    }
-
-    let nextContent = content;
-    for (const edit of options.edits) {
-      const originalBlock = findOriginalBlock(nextContent, edit.source);
-
-      if (!originalBlock) {
-        new Notice("Visual Media Layout: could not locate this code block in Live Preview.");
-        return;
-      }
-
-      const replacementBlock = edit.layout ? serializeVisualMediaLayoutBlockWithFallback(edit.layout) : "";
-      const originalEnd = originalBlock.index + originalBlock.text.length;
-      const fallbackAtStart = findNativeFallbackAtStart(nextContent.slice(originalEnd));
-      const replaceEnd = originalEnd + (fallbackAtStart?.length ?? 0);
-      nextContent = `${nextContent.slice(0, originalBlock.index)}${replacementBlock}${nextContent.slice(replaceEnd)}`;
-    }
-
-    await options.app.vault.modify(file, removeExtraBlankLines(nextContent));
+      return content;
+    });
+    for (const update of updates) lastSavedSource.set(update.edit.containerEl, update.next);
   } catch (error) {
     console.error("Visual Media Layout: failed to save layout", error);
-    new Notice("Visual Media Layout: failed to save this layout. Check the console for details.");
+    new Notice("Visual Media Layout: 无法确认布局位置或保存失败。请重新打开笔记后再试。");
   }
 }
 
@@ -118,58 +104,4 @@ export async function deleteVisualMediaLayoutBlock(
       source: options.source,
     }],
   });
-}
-
-function findOriginalBlock(content: string, source: string): { index: number; text: string } | null {
-  const candidates = [
-    ["```visual-media-layout", source, "```"].join("\n"),
-    ["```visual-media-layout", source, "```"].join("\r\n"),
-  ];
-
-  for (const candidate of candidates) {
-    const index = content.indexOf(candidate);
-    if (index >= 0) {
-      return {
-        index,
-        text: candidate,
-      };
-    }
-  }
-
-  return null;
-}
-
-function findNativeFallbackEndLine(lines: string[], codeBlockEndLine: number): number | null {
-  let currentLine = codeBlockEndLine + 1;
-  while (currentLine < lines.length && lines[currentLine]?.trim() === "") {
-    currentLine += 1;
-  }
-
-  if (lines[currentLine]?.trim() !== NATIVE_FALLBACK_START) {
-    return null;
-  }
-
-  for (let line = currentLine + 1; line < lines.length; line += 1) {
-    if (lines[line]?.trim() === NATIVE_FALLBACK_END) {
-      return line;
-    }
-  }
-
-  return null;
-}
-
-function findNativeFallbackAtStart(content: string): { length: number } | null {
-  const newline = String.raw`(?:\r?\n)`;
-  const escapedStart = escapeRegExp(NATIVE_FALLBACK_START);
-  const escapedEnd = escapeRegExp(NATIVE_FALLBACK_END);
-  const match = content.match(new RegExp(`^(?:${newline}){0,2}${escapedStart}[\\s\\S]*?${escapedEnd}`));
-  return match ? { length: match[0].length } : null;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function removeExtraBlankLines(content: string): string {
-  return content.replace(/\n{3,}/g, "\n\n");
 }

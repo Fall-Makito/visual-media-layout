@@ -37,7 +37,7 @@ export function parseMarkdownMediaToLayout(markdown: string): VisualMediaLayout 
   let itemIndex = 1;
 
   for (const line of markdown.split(/\r?\n/)) {
-    for (const parsed of parseMarkdownMediaLine(line)) {
+    for (const { item: parsed } of mediaTokens(line)) {
       items.push({
         ...parsed,
         id: `item-${itemIndex}`,
@@ -97,6 +97,7 @@ function normalizeVisualMediaLayout(value: unknown): VisualMediaLayout | null {
 
   return {
     version: 1,
+    nativeFallback: value.nativeFallback === true,
     rows: ensureUniqueLayoutIds(rows),
   };
 }
@@ -179,33 +180,46 @@ function normalizeVisualMediaItem(value: unknown): VisualMediaItem | null {
   };
 }
 
-function parseMarkdownMediaLine(line: string): VisualMediaItem[] {
-  const items: VisualMediaItem[] = [];
-  const wikiEmbedPattern = /!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
-  const markdownImagePattern = /!\[([^\]]*)\]\(([^)]+)\)/g;
-
-  for (const match of line.matchAll(wikiEmbedPattern)) {
-    const src = match[1]?.trim() ?? "";
-    const size = parseSize(match[2] ?? "");
-    const type = getMediaType(src);
-
-    if (src && type) {
-      items.push(createMediaItem({ src, type, width: size.width, alt: "" }));
+export function mediaTokens(line: string): { item: VisualMediaItem; start: number; end: number }[] {
+  const tokens = [];
+  const pattern = /!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|!\[([^\]]*)\]\(/g;
+  for (let match = pattern.exec(line); match; match = pattern.exec(line)) {
+    let src = match[1]?.trim();
+    if (src === undefined) {
+      const start = pattern.lastIndex;
+      let depth = 1;
+      let end = start;
+      for (; end < line.length && depth; end++) {
+        if (line[end] === "\\") end++;
+        else if (line[end] === "(") depth++;
+        else if (line[end] === ")") depth--;
+      }
+      if (depth) continue;
+      pattern.lastIndex = end;
+      src = stripMarkdownTitle(line.slice(start, end - 1).trim());
     }
-  }
-
-  for (const match of line.matchAll(markdownImagePattern)) {
-    const alt = match[1] ?? "";
-    const rawSrc = match[2]?.trim() ?? "";
-    const src = stripMarkdownTitle(rawSrc);
     const type = getMediaType(src);
-
-    if (src && type) {
-      items.push(createMediaItem({ src, type, alt }));
-    }
+    if (type) tokens.push({
+      item: createMediaItem({ src, type, width: parseSize(match[2] ?? "").width, alt: match[3] }),
+      start: match.index,
+      end: pattern.lastIndex,
+    });
   }
+  return tokens;
+}
 
-  return items;
+export function isMediaOnlyMarkdown(markdown: string): boolean {
+  let found = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    let end = 0;
+    for (const token of mediaTokens(line)) {
+      if (line.slice(end, token.start).trim()) return false;
+      end = token.end;
+      found = true;
+    }
+    if (line.slice(end).trim()) return false;
+  }
+  return found;
 }
 
 function createMediaItem(options: {

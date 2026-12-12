@@ -562,7 +562,8 @@ function renderResizeHandle(
     const startX = event.clientX;
     const startY = event.clientY;
     const startWidth = item.width;
-    const startHeight = row.height;
+    const frameHeight = itemEl.querySelector(".visual-media-layout__media-frame")?.getBoundingClientRect().height;
+    const startHeight = rowItemCount > 1 && frameHeight ? Math.min(row.height, frameHeight) : row.height;
     const rootWidth = Math.max(MIN_MEDIA_SIZE, root.getBoundingClientRect().width);
     const aspectRatio = getStoredMediaAspectRatio(itemEl)
       ?? startWidth / Math.max(MIN_MEDIA_SIZE, startHeight);
@@ -606,11 +607,7 @@ function renderResizeHandle(
       ownerDocument.removeEventListener("pointerup", onPointerUp);
       updateContainedMediaInRow(rowEl, "immediate");
 
-      const scrollX = ownerDocument.defaultView?.scrollX ?? 0;
-      const scrollY = ownerDocument.defaultView?.scrollY ?? 0;
-      void saveRenderedLayout(options, layout).finally(() => {
-        ownerDocument.defaultView?.scrollTo(scrollX, scrollY);
-      });
+      void saveRenderedLayout(options, layout);
     };
 
     ownerDocument.addEventListener("pointermove", onPointerMove);
@@ -692,11 +689,7 @@ function renderColumnResizeHandle(
       ownerDocument.removeEventListener("pointerup", onPointerUp);
       updateContainedMediaInRow(rowEl, "immediate");
 
-      const scrollX = ownerDocument.defaultView?.scrollX ?? 0;
-      const scrollY = ownerDocument.defaultView?.scrollY ?? 0;
-      void saveRenderedLayout(options, layout).finally(() => {
-        ownerDocument.defaultView?.scrollTo(scrollX, scrollY);
-      });
+      void saveRenderedLayout(options, layout);
     };
 
     ownerDocument.addEventListener("pointermove", onPointerMove);
@@ -1478,7 +1471,7 @@ function getGridTemplateColumns(row: VisualMediaRow): string {
   }
 
   return row.items
-    .map((item) => `minmax(${MIN_MEDIA_SIZE}px, ${Math.max(MIN_MEDIA_SIZE, item.width)}fr)`)
+    .map((item) => `minmax(var(--visual-media-column-min, ${MIN_MEDIA_SIZE}px), ${Math.max(MIN_MEDIA_SIZE, item.width)}fr)`)
     .join(" ");
 }
 
@@ -1515,12 +1508,15 @@ function hideNativeFallback(root: HTMLElement): void {
     }
 
     let currentEl: HTMLElement | null = getFallbackBlockElement(startMarker);
+    const group: HTMLElement[] = [];
     while (currentEl) {
-      currentEl.classList.add("visual-media-layout-fallback-hidden");
-      if (currentEl.querySelector(".visual-media-layout-fallback-end")) {
+      group.push(currentEl);
+      if (currentEl.matches(".visual-media-layout-fallback-end") || currentEl.querySelector(".visual-media-layout-fallback-end")) {
+        for (const el of group) el.classList.add("visual-media-layout-fallback-hidden");
         break;
       }
       currentEl = currentEl.nextElementSibling as HTMLElement | null;
+      if (currentEl?.querySelector(".visual-media-layout, .visual-media-layout-fallback-start")) break;
     }
   });
 }

@@ -1,6 +1,6 @@
 {
   "name": "visual-media-layout",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An Obsidian plugin for visual image and video layout blocks.",
   "main": "main.js",
   "type": "module",
